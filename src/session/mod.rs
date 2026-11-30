@@ -127,6 +127,18 @@ pub fn load_sessions() -> Result<Vec<SavedSession>, String> {
     load_sessions_secure(None)
 }
 
+/// Write via temp file + rename (no torn writes) and restrict to owner on Unix.
+fn write_private_atomic(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, data).map_err(|e| format!("Failed to write sessions file: {}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, path).map_err(|e| format!("Failed to replace sessions file: {}", e))
+}
+
 fn save_all_sessions_secure(
     sessions: &[SavedSession],
     password: Option<&str>,
@@ -140,13 +152,12 @@ fn save_all_sessions_secure(
             let encrypted = encrypt_data(serialized.as_bytes(), pwd)?;
             let content = serde_json::to_string_pretty(&encrypted)
                 .map_err(|e| format!("Failed to serialize encrypted envelope: {}", e))?;
-            fs::write(&path, content)
-                .map_err(|e| format!("Failed to write sessions file: {}", e))?;
+            write_private_atomic(&path, content.as_bytes())?;
             return Ok(());
         }
     }
 
-    fs::write(&path, serialized).map_err(|e| format!("Failed to write sessions file: {}", e))?;
+    write_private_atomic(&path, serialized.as_bytes())?;
     Ok(())
 }
 
