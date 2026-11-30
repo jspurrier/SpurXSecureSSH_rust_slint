@@ -35,9 +35,9 @@ export component AppWindow inherits Window {
     title: "SpurX Secure SSH";
     icon: @image-url("assets/app_icon.png");
     default-font-size: 13px;
-    min-width: 960px;
+    min-width: 1100px;
     min-height: 640px;
-    preferred-width: 1280px;
+    preferred-width: 1600px;
     preferred-height: 840px;
     background: Theme.bg-primary;
     forward-focus: term-view;
@@ -329,6 +329,9 @@ export component AppWindow inherits Window {
         return term-view.get-term-height();
     }
 
+    public function get-terminal-cell-width() -> length {
+        return term-view.get-cell-width();
+    }
     public function get-terminal-viewport-width() -> length {
         return term-view.get-term-width();
     }

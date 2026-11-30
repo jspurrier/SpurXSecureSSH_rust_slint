@@ -68,6 +68,10 @@ export component TerminalView inherits Rectangle {
     property <length> cell-width: font-probe.width > 10px ? (font-probe.width / 10.0) : (root.terminal-font-size * 0.6);
     property <length> cell-height: font-probe.height > 20px ? (font-probe.height / 10.0) : (root.terminal-font-size * 1.35);
 
+    changed cell-width => {
+        root.terminal-viewport-resized(term-viewport-container.height / 1px, term-viewport-container.width / 1px);
+    }
+
     function mouse-to-row(mouse-y: length) -> int {
         return floor((mouse-y - 4px) / root.cell-height);
     }
@@ -180,6 +184,10 @@ export component TerminalView inherits Rectangle {
 
     public function get-term-width() -> length {
         return term-viewport-container.width;
+    }
+
+    public function get-cell-width() -> length {
+        return root.cell-width;
     }
 
     auto-scroll-timer := Timer {

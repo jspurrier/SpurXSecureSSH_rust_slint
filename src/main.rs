@@ -352,7 +352,17 @@ fn update_terminal_geometry(
         1.34
     };
     let row_height_px = (font_size_px * line_height_factor + 0.5).max(11.0);
-    let char_width_px = (font_size_px * 0.60).max(5.0);
+    let estimated_char_width_px = (font_size_px * 0.60).max(5.0);
+    // Prefer the glyph width Slint actually measured (handles DPI/rounding on
+    // Windows); fall back to the estimate if it looks implausible.
+    let measured_char_width_px = app.invoke_get_terminal_cell_width();
+    let char_width_px = if measured_char_width_px >= estimated_char_width_px * 0.5
+        && measured_char_width_px <= estimated_char_width_px * 1.5
+    {
+        measured_char_width_px
+    } else {
+        estimated_char_width_px
+    };
 
     let calculated_cols = if viewport_width_px > 40.0 {
         ((viewport_width_px - 24.0) / char_width_px).floor().max(20.0) as usize
@@ -2244,17 +2254,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state_clone = app_state.clone();
     let app_weak = app.as_weak();
-    let previous_dimensions: Arc<std::sync::Mutex<(f32, f32)>> =
-        Arc::new(std::sync::Mutex::new((0.0, 0.0)));
+    let previous_dimensions: Arc<std::sync::Mutex<(f32, f32, f32)>> =
+        Arc::new(std::sync::Mutex::new((0.0, 0.0, 0.0)));
     app.on_request_terminal_resized(move |viewport_height_px, viewport_width_px| {
         {
+            let cell_width_px = app_weak
+                .upgrade()
+                .map(|a| a.invoke_get_terminal_cell_width())
+                .unwrap_or(0.0);
             let mut last_dimensions = previous_dimensions.lock().unwrap();
             if (viewport_height_px - last_dimensions.0).abs() < 2.0
                 && (viewport_width_px - last_dimensions.1).abs() < 2.0
+                && (cell_width_px - last_dimensions.2).abs() < 0.05
             {
                 return;
             }
-            *last_dimensions = (viewport_height_px, viewport_width_px);
+            *last_dimensions = (viewport_height_px, viewport_width_px, cell_width_px);
         }
 
         if let Some(app) = app_weak.upgrade() {
