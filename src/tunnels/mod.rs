@@ -109,6 +109,7 @@ impl TunnelManager {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let handler = ClientHandler {
             host: req.host.clone(),
+            port: req.port,
             output_tx: tx,
         };
 

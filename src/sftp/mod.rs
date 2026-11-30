@@ -68,6 +68,7 @@ impl SftpManager {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let handler = ClientHandler {
             host: host.to_string(),
+            port,
             output_tx: tx,
         };
 

@@ -43,6 +43,7 @@ impl SshConnection {
 
 pub struct ClientHandler {
     pub host: String,
+    pub port: u16,
     pub output_tx: mpsc::UnboundedSender<Vec<u8>>,
 }
 
@@ -54,33 +55,69 @@ impl client::Handler for ClientHandler {
         &mut self,
         server_public_key: &key::PublicKey,
     ) -> Result<bool, Self::Error> {
-        let mut verified = false;
-        if let Some(mut path) = dirs::home_dir() {
-            path.push(".ssh");
-            path.push("known_hosts");
-            if path.exists() {
-                if let Ok(matched) =
-                    russh_keys::check_known_hosts_path(&self.host, 22, server_public_key, &path)
-                {
-                    verified = matched;
-                }
+        let key_algo = server_public_key.name();
+        let path = dirs::home_dir().map(|h| h.join(".ssh").join("known_hosts"));
+
+        // Same trust-on-first-use policy as OpenSSH: a known key is accepted, an
+        // unknown host is learned and saved, and a CHANGED key is refused.
+        // Algorithms are untouched, so legacy devices (old Cisco etc.) still work.
+        let result = match &path {
+            Some(p) if p.exists() => {
+                russh_keys::check_known_hosts_path(&self.host, self.port, server_public_key, p)
+            }
+            _ => Ok(false),
+        };
+
+        match result {
+            Ok(true) => {
+                let msg = format!("\x1b[32mHost key ({}) verified.\x1b[0m\r\n", key_algo);
+                let _ = self.output_tx.send(msg.into_bytes());
+                Ok(true)
+            }
+            Ok(false) => {
+                let fingerprint = server_public_key.fingerprint();
+                let saved = match &path {
+                    Some(p) => russh_keys::learn_known_hosts_path(
+                        &self.host,
+                        self.port,
+                        server_public_key,
+                        p,
+                    )
+                    .is_ok(),
+                    None => false,
+                };
+                let msg = format!(
+                    "\r\n\x1b[33mNew host '{}' ({}) SHA256:{} - {}.\x1b[0m\r\n",
+                    self.host,
+                    key_algo,
+                    fingerprint,
+                    if saved {
+                        "added to known_hosts"
+                    } else {
+                        "could not be saved to known_hosts"
+                    }
+                );
+                let _ = self.output_tx.send(msg.into_bytes());
+                Ok(true)
+            }
+            Err(russh_keys::Error::KeyChanged { line }) => {
+                let msg = format!(
+                    "\r\n\x1b[31m@@@ HOST KEY CHANGED for '{}' (known_hosts line {}). Connection refused. @@@\r\nIf the device was legitimately replaced/reset, remove the old entry (Known Hosts manager) and reconnect.\x1b[0m\r\n",
+                    self.host, line
+                );
+                let _ = self.output_tx.send(msg.into_bytes());
+                Ok(false)
+            }
+            Err(e) => {
+                // Unreadable/malformed known_hosts: warn but don't block legacy gear.
+                let msg = format!(
+                    "\r\n\x1b[33mWARNING: could not check known_hosts ({}). Proceeding...\x1b[0m\r\n",
+                    e
+                );
+                let _ = self.output_tx.send(msg.into_bytes());
+                Ok(true)
             }
         }
-
-        let key_algo = server_public_key.name();
-
-        if verified {
-            let msg = format!("\x1b[32mHost key ({}) verified.\x1b[0m\r\n", key_algo);
-            let _ = self.output_tx.send(msg.into_bytes());
-        } else {
-            let msg = format!(
-                "\r\n\x1b[33mWARNING: Host '{}' ({}) not found in known_hosts (or mismatched). Proceeding...\x1b[0m\r\n",
-                self.host, key_algo
-            );
-            let _ = self.output_tx.send(msg.into_bytes());
-        }
-
-        Ok(true)
     }
 }
 
@@ -279,6 +316,7 @@ pub async fn connect_ssh_async(
     for attempt in 0..3 {
         let handler = ClientHandler {
             host: host.to_string(),
+            port,
             output_tx: output_tx.clone(),
         };
 
